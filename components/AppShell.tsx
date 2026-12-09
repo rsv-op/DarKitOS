@@ -5,6 +5,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import GuideIcon, { type GuideIconName } from "@/components/GuideIcon";
 import { CommandPalette } from "./CommandPalette";
+import {
+  PITCH_TOUR_START_EVENT,
+  PitchWalkthroughBar,
+} from "@/components/PitchWalkthroughBar";
 import { DEMO_ROLES } from "@/lib/getting-started";
 
 interface SessionEmployee {
@@ -95,6 +99,13 @@ const OPERATIONS_NAV: NavItem[] = [
 
 const SETUP_NAV: NavItem[] = [
   {
+    href: "/onboarding",
+    label: "Kitchen Setup",
+    mobileLabel: "Setup",
+    icon: "plus",
+    permission: "OWNER_VIEW",
+  },
+  {
     href: "/brands",
     label: "Brands & Menus",
     icon: "brand",
@@ -143,6 +154,7 @@ export function AppShell({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [navCollapsed, setNavCollapsed] = useState(false);
+  const [kitchenHubIds, setKitchenHubIds] = useState<string[]>([]);
 
   useEffect(() => {
     try {
@@ -198,6 +210,29 @@ export function AppShell({
       mounted = false;
     };
   }, [activeHub]);
+
+  // Keep the hub selector in sync with hubs provisioned from /onboarding
+  useEffect(() => {
+    let mounted = true;
+    fetch("/api/system", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!mounted || !data || !Array.isArray(data.kitchens)) return;
+        const ids = (
+          data.kitchens as { id?: string; active?: boolean }[]
+        )
+          .filter((kitchen) => kitchen.id && kitchen.active !== false)
+          .map((kitchen) => String(kitchen.id))
+          .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        if (ids.length > 0) setKitchenHubIds(ids);
+      })
+      .catch(() => {
+        // ignore transient network failure
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onHubEvent = (event: Event) => {
@@ -284,7 +319,12 @@ export function AppShell({
   const hubOptions =
     employee?.role !== "OWNER" && employee?.kitchenId
       ? [employee.kitchenId]
-      : ["ALL", "K1", "K2", "K3", "K4"];
+      : [
+          "ALL",
+          ...(kitchenHubIds.length > 0
+            ? kitchenHubIds
+            : ["K1", "K2", "K3", "K4"]),
+        ];
 
   const combinedRightActions = rightActions ?? actions;
 
@@ -487,7 +527,7 @@ export function AppShell({
             <div
               role="group"
               aria-label="Kitchen Hub Scope"
-              className="flex items-center rounded-md border border-white/[0.06] bg-[#151519] p-0.5"
+              className="flex max-w-[220px] items-center overflow-x-auto rounded-md border border-white/[0.06] bg-[#151519] p-0.5 sm:max-w-none"
             >
               {hubOptions.map((hub) => {
                 const active = selectedHub === hub;
@@ -565,6 +605,18 @@ export function AppShell({
 
             <button
               type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent(PITCH_TOUR_START_EVENT))
+              }
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.07] bg-[#151519] px-2 text-[11px] text-zinc-400 transition-colors hover:border-white/[0.16] hover:text-zinc-100"
+              title="Start the guided pitch tour"
+            >
+              <GuideIcon name="ticket" className="h-3 w-3" />
+              <span className="hidden lg:inline">Guided Pitch Tour</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setPaletteOpen(true)}
               className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.07] bg-[#151519] px-2 text-[11px] text-zinc-400 transition-colors hover:border-white/[0.16] hover:text-zinc-100"
               title="Open Quick Command Palette"
@@ -633,6 +685,9 @@ export function AppShell({
         })}
       </nav>
 
+      {/* Interactive 4-step pitch walkthrough (dismissible, localStorage-persisted) */}
+      <PitchWalkthroughBar demoSandboxEnabled={demoSandboxEnabled} />
+
       {/* Global Command Palette */}
       <CommandPalette
         open={paletteOpen}
@@ -644,6 +699,7 @@ export function AppShell({
             : undefined
         }
         onSelectHub={handleHubSelect}
+        hubIds={kitchenHubIds}
         demoSandboxEnabled={demoSandboxEnabled}
         onSwitchDemoRole={(code) => void handleDemoRoleSwitch(code)}
       />

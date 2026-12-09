@@ -11,13 +11,18 @@ The objective is to create one operational system with one source of truth.
 
 ## Try the demo
 
-Start on the public homepage (`/`) for a short tour of what DarKitOS does. Choose **Open demo workspace** to open the overview, or use **Sign in → Choose a demo role** to try the Owner, Manager, Cook, or Dispatch views. Start as **Owner** to try the whole workflow:
+Start on the public landing page (`/`), then choose **Launch Live Kitchen Demo** (`/owner`) or **Set Up Your Kitchen (2 Mins)** (`/onboarding`) to provision your own hub and virtual brand.
 
-1. In **Sample Orders**, create a sample order with the prefilled meal.
-2. Find the same order number in **Live Orders**.
-3. On the **Kitchen Board**, start preparing it and mark it ready for pickup.
-4. In **Dispatch**, assign a driver, confirm pickup, and mark it dispatched.
-5. Check **Inventory** for ingredients used and **Analytics** for order summaries.
+With `DEMO_SANDBOX_MODE=true` the workspace seeds four hubs (K1–K4) and four virtual brands, and the top bar can switch between Owner, Manager, Cook and Dispatch in one click. Run the pitch end to end:
+
+1. **Overview** (`/owner`) — the `₹` metric strip plus the *Solve a Pain Point* quick jumps (e.g. **Stop Mid-Rush Stockouts** → `/inventory?filter=low_stock`).
+2. **Live Orders** — hit **+ Test Order** (or `/live-orders?action=inject`) to inject a Swiggy / Zomato ticket.
+3. **Kitchen Screen** (`/cook`) — **Start Prep** deducts recipe stock atomically and previews the 80mm thermal KOT, then **Mark Ready**.
+4. **Dispatch** (`/dispatch`) — **Assign Rider → Confirm Pickup → Mark Dispatched**.
+5. **GST & Tally** (`/invoices`) — automatic tax invoices plus **Export Tally CSV** / **Export Zoho CSV** / GSTR-1 JSON.
+6. Back on **Overview**, run **Diagnose My Kitchen's Bottleneck** for a Gemini copilot brief you can download as `.md`.
+
+The dismissible **Guided Pitch Tour** strip (auto-visible in demo mode, or `/owner?tour=1`, `⌘K → Start Guided Pitch Tour`) tracks the same four proof steps and remembers dismissal in `localStorage` (`darkit:pitch-tour-dismissed`).
 
 The demo uses shared, temporary sample data. Don’t enter real customer or business information.
 

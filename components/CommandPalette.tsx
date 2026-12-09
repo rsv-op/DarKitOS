@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { DEMO_ROLES } from "@/lib/getting-started";
+import { PITCH_TOUR_START_EVENT } from "@/components/PitchWalkthroughBar";
 
 export interface CommandItem {
   id: string;
@@ -18,6 +19,8 @@ interface CommandPaletteProps {
   permissions?: string[];
   allowedKitchens?: string[];
   onSelectHub?: (hubId: string) => void;
+  /** Kitchen hub ids discovered at runtime (includes self-serve pilot hubs). */
+  hubIds?: string[];
   demoSandboxEnabled?: boolean;
   onSwitchDemoRole?: (code: string) => void;
 }
@@ -94,6 +97,13 @@ const STATION_COMMANDS = [
     perm: "STAFF_MANAGE",
   },
   {
+    id: "nav-onboarding",
+    label: "Kitchen Setup (Onboard a pilot kitchen)",
+    href: "/onboarding",
+    hint: "/onboarding",
+    perm: "OWNER_VIEW",
+  },
+  {
     id: "nav-settings",
     label: "Settings",
     href: "/settings",
@@ -110,12 +120,25 @@ const HUBS = [
   { id: "K4", label: "K4 — Cyber City DLF Phase 2 Hub" },
 ];
 
+function resolveHubs(hubIds?: string[]) {
+  if (!hubIds || hubIds.length === 0) return HUBS;
+  const known = new Map(HUBS.map((hub) => [hub.id, hub.label]));
+  return [
+    HUBS[0],
+    ...hubIds.map((id) => ({
+      id,
+      label: known.get(id) ?? `${id} — Provisioned kitchen hub`,
+    })),
+  ];
+}
+
 export function CommandPalette({
   open,
   onClose,
   permissions = [],
   allowedKitchens,
   onSelectHub,
+  hubIds,
   demoSandboxEnabled = false,
   onSwitchDemoRole,
 }: CommandPaletteProps) {
@@ -143,7 +166,7 @@ export function CommandPalette({
       },
     }));
 
-    const hubItems: CommandItem[] = HUBS.filter(
+    const hubItems: CommandItem[] = resolveHubs(hubIds).filter(
       (h) =>
         !allowedKitchens ||
         allowedKitchens.length === 0 ||
@@ -164,6 +187,26 @@ export function CommandPalette({
     }));
 
     const actionItems: CommandItem[] = [
+      {
+        id: "act-tour",
+        group: "Quick Actions",
+        label: "Start Guided Pitch Tour (Order → Kitchen → Rider → GST)",
+        hint: "4 Steps",
+        onSelect: () => {
+          onClose();
+          window.dispatchEvent(new CustomEvent(PITCH_TOUR_START_EVENT));
+        },
+      },
+      {
+        id: "act-onboarding",
+        group: "Quick Actions",
+        label: "Kitchen Setup — onboard a pilot kitchen in 2 minutes",
+        hint: "Setup",
+        onSelect: () => {
+          onClose();
+          router.push("/onboarding");
+        },
+      },
       {
         id: "act-inject",
         group: "Quick Actions",
@@ -235,6 +278,7 @@ export function CommandPalette({
   }, [
     permissions,
     allowedKitchens,
+    hubIds,
     onSelectHub,
     onClose,
     router,

@@ -74,6 +74,8 @@ import {
   type InventoryMutationInput,
   type InventoryMutationResult,
   type KitchenState,
+  type ProvisionPilotWorkspaceInput,
+  type ProvisionPilotWorkspaceResult,
   type StoreSnapshot,
   type TransferInventoryInput,
   type TransferInventoryResult,
@@ -90,6 +92,8 @@ export {
   type InventoryMutationResult,
   type KitchenState,
   type Order,
+  type ProvisionPilotWorkspaceInput,
+  type ProvisionPilotWorkspaceResult,
   type StoreSnapshot,
   type TransferInventoryInput,
   type TransferInventoryResult,
@@ -2141,6 +2145,268 @@ export async function toggleBrandKitchenMapping(
       return state.brandKitchens.map((bk) => ({ ...bk }));
     }),
   );
+}
+
+// -----------------------------------------------------------------------------
+// Sprint 6 — Pilot Brand Registration & Self-Serve Onboarding Provisioning
+// -----------------------------------------------------------------------------
+
+const PILOT_BRAND_THEMES = [
+  "amber",
+  "emerald",
+  "red",
+  "cyan",
+  "violet",
+  "slate",
+] as const;
+
+function sanitizePilotToken(value: string, fallback: string): string {
+  const cleaned = value.trim().replace(/[^A-Za-z0-9]+/g, "").slice(0, 48);
+  return cleaned || fallback;
+}
+
+function toPilotSlug(organizationName: string, fallback: string): string {
+  const slug = organizationName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || fallback.toLowerCase();
+}
+
+function toPilotBrandId(brandName: string): DbaBrand {
+  const token = sanitizePilotToken(brandName, "PilotBrand");
+  return `${token.charAt(0).toUpperCase()}${token.slice(1)}` as DbaBrand;
+}
+
+function toPilotKitchenId(kitchenCode: string, existingKitchenIds: string[]): string {
+  const cleaned = kitchenCode
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^A-Z0-9-]/g, "")
+    .slice(0, 16);
+  if (cleaned) return cleaned;
+  let candidate = existingKitchenIds.length + 1;
+  while (existingKitchenIds.includes(`K${candidate}`)) {
+    candidate += 1;
+  }
+  return `K${candidate}`;
+}
+
+function toPilotBrandCode(
+  brandName: string,
+  existingBrands: BrandConfig[],
+  brandId: DbaBrand,
+): string {
+  const letters = brandName.toUpperCase().replace(/[^A-Z0-9]+/g, "");
+  const base = (letters.slice(0, 3) || "PBR").padEnd(3, "X");
+  let candidate = base.slice(0, 6);
+  let counter = 2;
+  while (
+    existingBrands.some(
+      (b) =>
+        b.id !== brandId && b.code.toUpperCase() === candidate.toUpperCase(),
+    )
+  ) {
+    candidate = `${base}${counter}`.slice(0, 6);
+    counter += 1;
+  }
+  return candidate;
+}
+
+function toPilotBrandTheme(brandId: string): string {
+  let hash = 0;
+  for (let i = 0; i < brandId.length; i += 1) {
+    hash = (hash + brandId.charCodeAt(i) * (i + 7)) % 997;
+  }
+  return PILOT_BRAND_THEMES[hash % PILOT_BRAND_THEMES.length];
+}
+
+export async function upsertBrand(brand: BrandConfig): Promise<BrandConfig> {
+  if (isPostgresConfigured()) {
+    return pgStore.upsertBrandPg(brand);
+  }
+  return withMemoryLock(() =>
+    runMemoryTransaction((state) => {
+      const record: BrandConfig = {
+        ...brand,
+        name: brand.name.trim(),
+        code: brand.code.trim().toUpperCase(),
+        organizationId: brand.organizationId?.trim() || DEFAULT_ORGANIZATION_ID,
+        active: brand.active !== false,
+      };
+      const idx = state.brands.findIndex((b) => b.id === record.id);
+      if (idx !== -1) {
+        state.brands[idx] = { ...state.brands[idx], ...record };
+      } else {
+        state.brands.push(record);
+      }
+      return { ...record };
+    }),
+  );
+}
+
+export async function linkBrandKitchen(
+  brandId: DbaBrand,
+  kitchenId: string,
+  active = true,
+): Promise<BrandKitchenConfig> {
+  if (isPostgresConfigured()) {
+    return pgStore.linkBrandKitchenPg(brandId, kitchenId, active);
+  }
+  return withMemoryLock(() =>
+    runMemoryTransaction((state) => {
+      const existing = state.brandKitchens.find(
+        (bk) => bk.brandId === brandId && bk.kitchenId === kitchenId,
+      );
+      if (existing) {
+        existing.active = active;
+      } else {
+        state.brandKitchens.push({ brandId, kitchenId, active });
+      }
+      return { brandId, kitchenId, active };
+    }),
+  );
+}
+
+/**
+ * Idempotently provisions a complete pilot workspace (organization profile,
+ * first kitchen hub with baseline inventory, primary virtual brand, brand ⇄
+ * kitchen authorization and the owner/manager employee record) and records an
+ * `ONBOARDING_COMPLETED` operational activity.
+ *
+ * Works identically against PostgreSQL and the in-memory fallback because it
+ * composes the already-dual-mode canonical store helpers.
+ */
+export async function provisionPilotWorkspace(
+  input: ProvisionPilotWorkspaceInput,
+): Promise<ProvisionPilotWorkspaceResult> {
+  const actor = input.actor?.trim() || "SYSTEM";
+  const organizationName = input.organizationName?.trim() ?? "";
+  const kitchenName = input.kitchenName?.trim() ?? "";
+  const kitchenCode = input.kitchenCode?.trim() ?? "";
+  const brandName = input.brandName?.trim() ?? "";
+  const ownerName = input.ownerName?.trim() ?? "";
+
+  if (!organizationName) throw new Error("Organization name is required.");
+  if (!kitchenName) throw new Error("Kitchen hub name is required.");
+  if (!kitchenCode) throw new Error("Kitchen hub code is required.");
+  if (!brandName) throw new Error("Primary virtual brand name is required.");
+  if (!ownerName) throw new Error("Owner / manager name is required.");
+
+  const organizationId = input.organizationId?.trim() || DEFAULT_ORGANIZATION_ID;
+  const [existingOrganizations, existingKitchens, existingBrands] =
+    await Promise.all([getOrganizations(), getKitchens(), getBrands()]);
+
+  const existingOrganization = existingOrganizations.find(
+    (org) => org.id === organizationId,
+  );
+  const kitchenId = toPilotKitchenId(
+    kitchenCode,
+    existingKitchens.map((kitchen) => kitchen.id),
+  );
+  const idempotentReplay = existingKitchens.some(
+    (kitchen) => kitchen.id === kitchenId,
+  );
+
+  // 1. Organization / tax profile
+  const organization = await upsertOrganization({
+    id: organizationId,
+    name: organizationName,
+    slug:
+      existingOrganization?.slug ??
+      toPilotSlug(organizationName, organizationId),
+    gstin: input.gstin?.trim().toUpperCase() || existingOrganization?.gstin,
+    fssaiLicense:
+      input.fssaiLicense?.trim() || existingOrganization?.fssaiLicense,
+    active: true,
+  });
+
+  // 2. First kitchen hub (baseline per-kitchen inventory is seeded by the store)
+  const stateCode = input.stateCode?.trim() || "06";
+  const kitchen = await upsertKitchen({
+    id: kitchenId,
+    organizationId,
+    name: kitchenName,
+    code: kitchenCode.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 16),
+    location: input.city?.trim() || kitchenName,
+    areaCode: kitchenCode,
+    stateCode,
+    gstin: input.gstin?.trim().toUpperCase() || existingOrganization?.gstin,
+    fssaiLicense:
+      input.fssaiLicense?.trim() || existingOrganization?.fssaiLicense,
+    active: true,
+    timezone: "Asia/Kolkata",
+    capacityPerHour: 100,
+  });
+
+  // 3. Primary virtual brand + brand ⇄ kitchen authorization
+  const brandId = toPilotBrandId(brandName);
+  const cuisine = input.cuisine?.trim() || "Multi-Cuisine";
+  const brand = await upsertBrand({
+    id: brandId,
+    organizationId,
+    name: brandName,
+    code: toPilotBrandCode(brandName, existingBrands, brandId),
+    active: true,
+    colorTheme: toPilotBrandTheme(brandId),
+    tagline: `${cuisine} · Pilot virtual brand`,
+    cuisine,
+  });
+  const brandKitchen = await linkBrandKitchen(brand.id, kitchen.id, true);
+
+  // 4. Owner / manager access (idempotent on the derived employee code)
+  const ownerEmail = input.ownerEmail?.trim().toLowerCase() || undefined;
+  const ownerPhone =
+    input.ownerPhone?.replace(/[\s-]/g, "").trim() || undefined;
+  const ownerEmployeeCode = `OWNER-${kitchenId}`.toUpperCase().slice(0, 24);
+  const employees = await upsertCanonicalEmployee(
+    {
+      employeeCode: ownerEmployeeCode,
+      organizationId,
+      name: ownerName,
+      role: "OWNER",
+      email: ownerEmail,
+      phone: ownerPhone,
+      active: true,
+    },
+    actor,
+  );
+  const ownerEmployee =
+    employees.find(
+      (employee) =>
+        employee.employeeCode.toUpperCase() === ownerEmployeeCode,
+    ) ?? employees[0];
+
+  // 5. Operational activity trail
+  const channels: OrderChannel[] =
+    input.channels && input.channels.length > 0
+      ? [...input.channels]
+      : ["Swiggy", "Zomato", "Direct Web"];
+  const activity = await recordActivity({
+    organizationId,
+    type: "ONBOARDING_COMPLETED",
+    category: "SYSTEM",
+    title: `Pilot Workspace Provisioned: ${kitchen.name} (${kitchen.id})`,
+    details: `${organization.name} onboarded ${brand.name} (${cuisine}) at ${kitchen.name} — channels: ${channels.join(
+      ", ",
+    )}. Owner ${ownerEmployee.name} can open the command center immediately.`,
+    actor,
+    kitchenId: kitchen.id,
+    brandId: brand.id,
+    severity: "success",
+  });
+
+  return {
+    organization,
+    kitchen,
+    brand,
+    brandKitchen,
+    ownerEmployee,
+    activity,
+    channels,
+    idempotentReplay,
+  };
 }
 
 export async function updateMenuCatalogItem(
