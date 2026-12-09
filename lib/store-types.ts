@@ -226,3 +226,39 @@ export interface TransferInventoryResult {
   inMovement: InventoryMovement;
   inventory: InventoryItem[];
 }
+
+// -----------------------------------------------------------------------------
+// Sprint 6 — Self-Serve Pilot Workspace Provisioning
+// -----------------------------------------------------------------------------
+
+export interface ProvisionPilotWorkspaceInput {
+  /** Organization the pilot is provisioned into (defaults to the caller's org). */
+  organizationId?: string;
+  organizationName: string;
+  gstin?: string;
+  fssaiLicense?: string;
+  /** Indian GST state code, e.g. "06" for Haryana. */
+  stateCode?: string;
+  kitchenName: string;
+  /** Human hub code used as the canonical kitchen id, e.g. "K5". */
+  kitchenCode: string;
+  city: string;
+  brandName: string;
+  cuisine?: string;
+  channels?: OrderChannel[];
+  ownerName: string;
+  ownerEmail?: string;
+  ownerPhone?: string;
+  actor: string;
+}
+
+export interface ProvisionPilotWorkspaceResult {
+  organization: Organization;
+  kitchen: KitchenConfig;
+  brand: BrandConfig;
+  brandKitchen: BrandKitchenConfig;
+  ownerEmployee: Employee;
+  activity: OperationalActivity;
+  channels: OrderChannel[];
+  idempotentReplay: boolean;
+}

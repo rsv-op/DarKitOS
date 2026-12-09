@@ -14,6 +14,7 @@ const paths = {
   arrow: <path d="M4 12h15m-6-6 6 6-6 6" />,
   down: <path d="M6 9l6 6 6-6" />,
   check: <path d="m5 12 4 4 10-10" />,
+  plus: <path d="M12 5v14M5 12h14" />,
 } as const;
 
 export type GuideIconName = keyof typeof paths;

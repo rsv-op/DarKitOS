@@ -4406,3 +4406,72 @@ export async function insertWhatsAppLogPg(input: {
 }
 
 
+// -----------------------------------------------------------------------------
+// Sprint 6 — Pilot Brand Provisioning (Self-Serve Onboarding)
+// -----------------------------------------------------------------------------
+
+export async function upsertBrandPg(brand: BrandConfig): Promise<BrandConfig> {
+  await ensureSeeded();
+  const db = getDb();
+  const orgId = brand.organizationId?.trim() || DEFAULT_ORGANIZATION_ID;
+  const values = {
+    id: brand.id,
+    organizationId: orgId,
+    name: brand.name.trim(),
+    code: brand.code.trim().toUpperCase(),
+    active: brand.active !== false,
+    colorTheme: brand.colorTheme || "amber",
+    tagline: brand.tagline?.trim() || "Pilot virtual brand",
+    cuisine: brand.cuisine?.trim() || "Multi-Cuisine",
+  };
+
+  await db
+    .insert(schema.brands)
+    .values(values)
+    .onConflictDoUpdate({
+      target: schema.brands.id,
+      set: {
+        organizationId: values.organizationId,
+        name: values.name,
+        code: values.code,
+        active: values.active,
+        colorTheme: values.colorTheme,
+        tagline: values.tagline,
+        cuisine: values.cuisine,
+      },
+    });
+
+  const [saved] = await db
+    .select()
+    .from(schema.brands)
+    .where(eq(schema.brands.id, brand.id))
+    .limit(1);
+
+  return {
+    id: saved.id,
+    organizationId: saved.organizationId ?? DEFAULT_ORGANIZATION_ID,
+    name: saved.name,
+    code: saved.code,
+    active: saved.active,
+    colorTheme: saved.colorTheme,
+    tagline: saved.tagline,
+    cuisine: saved.cuisine,
+  };
+}
+
+export async function linkBrandKitchenPg(
+  brandId: DbaBrand,
+  kitchenId: string,
+  active = true,
+): Promise<BrandKitchenConfig> {
+  await ensureSeeded();
+  const db = getDb();
+  await db
+    .insert(schema.brandKitchens)
+    .values({ brandId, kitchenId, active })
+    .onConflictDoUpdate({
+      target: [schema.brandKitchens.brandId, schema.brandKitchens.kitchenId],
+      set: { active },
+    });
+  return { brandId, kitchenId, active };
+}
